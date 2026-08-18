@@ -4,40 +4,55 @@ from ultralytics import YOLO
 import pandas as pd
 import numpy as np
 
-# =========================
-# PAGE CONFIGURATION
-# =========================
+
+# =========================================================
+# STREAMLIT PAGE CONFIGURATION
+# =========================================================
 st.set_page_config(
-    page_title="YOLO Object Detection & Counter",
-    page_icon="🔎",
+    page_title="YOLO Object Detection",
+    page_icon="🔍",
     layout="wide"
 )
 
-st.title("🔎 YOLO Object Detection & Counter")
+
+# =========================================================
+# TITLE
+# =========================================================
+st.title("🔍 YOLO Object Detection & Counter")
+
 st.write(
-    "Upload an image. The application will detect objects using YOLO, "
-    "count the total objects, and calculate how many different object types are detected."
+    """
+    Upload an image and this application will use YOLO Artificial Intelligence
+    to detect objects, count the total number of objects, and calculate
+    how many different types of objects are detected.
+    """
 )
 
 
-# =========================
+# =========================================================
 # LOAD YOLO MODEL
-# =========================
+# =========================================================
 @st.cache_resource
 def load_model():
     model = YOLO("yolo26n.pt")
     return model
 
 
-model = load_model()
+try:
+    model = load_model()
+
+except Exception as error:
+    st.error("Failed to load YOLO model.")
+    st.exception(error)
+    st.stop()
 
 
-# =========================
+# =========================================================
 # SIDEBAR
-# =========================
-st.sidebar.header("Detection Settings")
+# =========================================================
+st.sidebar.title("⚙️ Detection Settings")
 
-confidence = st.sidebar.slider(
+confidence_threshold = st.sidebar.slider(
     "Confidence Threshold",
     min_value=0.10,
     max_value=1.00,
@@ -45,127 +60,188 @@ confidence = st.sidebar.slider(
     step=0.05
 )
 
-st.sidebar.write(
-    "Increase the confidence threshold if you want to reduce "
-    "low-confidence detections."
+st.sidebar.info(
+    """
+    Lower confidence:
+    detects more objects.
+
+    Higher confidence:
+    detects only objects with stronger confidence.
+    """
 )
 
 
-# =========================
-# IMAGE UPLOAD
-# =========================
+# =========================================================
+# FILE UPLOADER
+# =========================================================
 uploaded_file = st.file_uploader(
     "Upload an image",
     type=["jpg", "jpeg", "png", "webp"]
 )
 
 
-# =========================
-# DETECTION PROCESS
-# =========================
+# =========================================================
+# PROCESS IMAGE
+# =========================================================
 if uploaded_file is not None:
 
-    # Read image
-    image = Image.open(uploaded_file).convert("RGB")
+    try:
 
-    # Create two columns
-    col1, col2 = st.columns(2)
+        # Read image
+        image = Image.open(uploaded_file).convert("RGB")
 
-    # Show original image
-    with col1:
-        st.subheader("Original Image")
-        st.image(
-            image,
-            caption="Uploaded Image",
-            use_container_width=True
+        # =================================================
+        # ORIGINAL IMAGE
+        # =================================================
+        col1, col2 = st.columns(2)
+
+        with col1:
+
+            st.subheader("📷 Original Image")
+
+            st.image(
+                image,
+                use_container_width=True
+            )
+
+
+        # =================================================
+        # YOLO DETECTION
+        # =================================================
+        with st.spinner("AI is detecting objects..."):
+
+            image_array = np.array(image)
+
+            results = model.predict(
+                source=image_array,
+                conf=confidence_threshold,
+                verbose=False
+            )
+
+
+        # Get first prediction result
+        result = results[0]
+
+
+        # =================================================
+        # ANNOTATED IMAGE
+        # =================================================
+        annotated_image = result.plot()
+
+        # Convert BGR to RGB
+        annotated_image = annotated_image[:, :, ::-1]
+
+
+        with col2:
+
+            st.subheader("🤖 Detection Result")
+
+            st.image(
+                annotated_image,
+                use_container_width=True
+            )
+
+
+        # =================================================
+        # GET DETECTED BOXES
+        # =================================================
+        boxes = result.boxes
+
+
+        if boxes is None or len(boxes) == 0:
+
+            st.warning(
+                "No objects were detected. "
+                "Try lowering the confidence threshold."
+            )
+
+            st.stop()
+
+
+        # =================================================
+        # GET CLASS IDs
+        # =================================================
+        class_ids = (
+            boxes.cls
+            .cpu()
+            .numpy()
+            .astype(int)
         )
 
-    # Run YOLO detection
-    with st.spinner("Detecting objects..."):
 
-        results = model.predict(
-            source=np.array(image),
-            conf=confidence,
-            verbose=False
-        )
-
-    # Get first result
-    result = results[0]
-
-    # Generate image with bounding boxes
-    annotated_image = result.plot()
-
-    # YOLO result.plot() uses BGR
-    # Streamlit expects RGB
-    annotated_image = annotated_image[:, :, ::-1]
-
-    # Show detection image
-    with col2:
-        st.subheader("Detection Result")
-
-        st.image(
-            annotated_image,
-            caption="YOLO Detection Result",
-            use_container_width=True
+        # =================================================
+        # GET CONFIDENCE VALUES
+        # =================================================
+        confidence_scores = (
+            boxes.conf
+            .cpu()
+            .numpy()
         )
 
 
-    # =========================
-    # GET DETECTION DATA
-    # =========================
-    boxes = result.boxes
-
-    if boxes is not None and len(boxes) > 0:
-
-        # Get class IDs
-        class_ids = boxes.cls.cpu().numpy().astype(int)
-
-        # Get confidence scores
-        confidence_scores = boxes.conf.cpu().numpy()
-
-        # Get class names
+        # =================================================
+        # GET YOLO CLASS NAMES
+        # =================================================
         class_names = result.names
 
-        # Convert class IDs to object names
+
+        # =================================================
+        # CONVERT CLASS IDs TO NAMES
+        # =================================================
         detected_objects = []
 
         for class_id in class_ids:
+
             object_name = class_names[class_id]
-            detected_objects.append(object_name)
+
+            detected_objects.append(
+                object_name
+            )
 
 
-        # =========================
+        # =================================================
         # CREATE DATAFRAME
-        # =========================
-        detection_df = pd.DataFrame({
-            "Object": detected_objects,
-            "Confidence": confidence_scores
-        })
-
-        detection_df["Confidence"] = detection_df[
-            "Confidence"
-        ].round(3)
+        # =================================================
+        detection_df = pd.DataFrame(
+            {
+                "Object": detected_objects,
+                "Confidence": confidence_scores
+            }
+        )
 
 
-        # =========================
-        # COUNT OBJECTS
-        # =========================
-
-        # Total object detected
-        total_objects = len(detection_df)
-
-        # Number of different object types
-        different_types = detection_df[
-            "Object"
-        ].nunique()
+        detection_df["Confidence"] = (
+            detection_df["Confidence"]
+            .round(3)
+        )
 
 
-        # Count each object class
+        # =================================================
+        # TOTAL NUMBER OF OBJECTS
+        # =================================================
+        total_objects = len(
+            detection_df
+        )
+
+
+        # =================================================
+        # NUMBER OF DIFFERENT OBJECT TYPES
+        # =================================================
+        different_types = (
+            detection_df["Object"]
+            .nunique()
+        )
+
+
+        # =================================================
+        # COUNT EACH OBJECT TYPE
+        # =================================================
         object_counts = (
             detection_df["Object"]
             .value_counts()
             .reset_index()
         )
+
 
         object_counts.columns = [
             "Object",
@@ -173,54 +249,73 @@ if uploaded_file is not None:
         ]
 
 
-        # Calculate percentage
+        # =================================================
+        # CALCULATE PERCENTAGE
+        # =================================================
         object_counts["Percentage"] = (
-            object_counts["Count"]
-            / total_objects
+            (
+                object_counts["Count"]
+                / total_objects
+            )
             * 100
         ).round(2)
 
 
-        # Find most common object
-        most_common_object = object_counts.iloc[0]["Object"]
+        # =================================================
+        # MOST COMMON OBJECT
+        # =================================================
+        most_common_object = (
+            object_counts.iloc[0]["Object"]
+        )
 
-        most_common_count = object_counts.iloc[0]["Count"]
+
+        most_common_count = int(
+            object_counts.iloc[0]["Count"]
+        )
 
 
-        # =========================
-        # DISPLAY SUMMARY
-        # =========================
+        # =================================================
+        # DASHBOARD
+        # =================================================
         st.divider()
 
-        st.header("📊 Detection Summary")
+        st.header("📊 Object Detection Summary")
+
 
         metric1, metric2, metric3, metric4 = st.columns(4)
 
+
         metric1.metric(
-            "Total Objects",
-            total_objects
+            label="Total Objects",
+            value=total_objects
         )
+
 
         metric2.metric(
-            "Different Object Types",
-            different_types
+            label="Different Object Types",
+            value=different_types
         )
+
 
         metric3.metric(
-            "Most Common Object",
-            most_common_object
+            label="Most Common Object",
+            value=most_common_object
         )
+
 
         metric4.metric(
-            "Most Common Count",
-            int(most_common_count)
+            label="Most Common Count",
+            value=most_common_count
         )
 
 
-        # =========================
+        # =================================================
         # OBJECT COUNT TABLE
-        # =========================
-        st.subheader("Objects by Type")
+        # =================================================
+        st.subheader(
+            "📋 Detected Objects by Type"
+        )
+
 
         st.dataframe(
             object_counts,
@@ -229,22 +324,32 @@ if uploaded_file is not None:
         )
 
 
-        # =========================
+        # =================================================
         # BAR CHART
-        # =========================
-        st.subheader("Object Distribution")
-
-        chart_data = object_counts.set_index(
-            "Object"
-        )[["Count"]]
-
-        st.bar_chart(chart_data)
+        # =================================================
+        st.subheader(
+            "📈 Object Distribution"
+        )
 
 
-        # =========================
+        chart_data = (
+            object_counts
+            .set_index("Object")[["Count"]]
+        )
+
+
+        st.bar_chart(
+            chart_data
+        )
+
+
+        # =================================================
         # INDIVIDUAL DETECTIONS
-        # =========================
-        st.subheader("Individual Detection Results")
+        # =================================================
+        st.subheader(
+            "🔎 Individual Detection Results"
+        )
+
 
         st.dataframe(
             detection_df,
@@ -253,47 +358,74 @@ if uploaded_file is not None:
         )
 
 
-        # =========================
-        # CALCULATION EXPLANATION
-        # =========================
-        st.subheader("🧮 Object Calculation")
-
-        st.write(
-            f"Total detected objects: **{total_objects}**"
-        )
-
-        st.write(
-            f"Different object types: **{different_types}**"
-        )
-
-        st.write(
-            f"Most common object: **{most_common_object}**"
+        # =================================================
+        # CALCULATION
+        # =================================================
+        st.subheader(
+            "🧮 Object Calculation"
         )
 
 
-        # Display percentage for every object class
-        for index, row in object_counts.iterrows():
+        st.write(
+            f"### Total detected objects: {total_objects}"
+        )
+
+
+        st.write(
+            f"### Different object types: {different_types}"
+        )
+
+
+        st.write(
+            f"### Most common object: {most_common_object}"
+        )
+
+
+        st.write("---")
+
+
+        # =================================================
+        # SHOW EACH OBJECT CALCULATION
+        # =================================================
+        for _, row in object_counts.iterrows():
 
             object_name = row["Object"]
-            count = int(row["Count"])
+
+            count = int(
+                row["Count"]
+            )
+
             percentage = row["Percentage"]
 
+
             st.write(
-                f"**{object_name}** : "
-                f"{count} object(s) "
-                f"({percentage}% of total objects)"
+                f"""
+                **{object_name}**
+
+                Number detected: **{count}**
+
+                Percentage:
+                **{count} / {total_objects} × 100 = {percentage}%**
+                """
             )
 
 
-    else:
+    except Exception as error:
 
-        st.warning(
-            "No objects detected. Try lowering the confidence threshold."
+        st.error(
+            "An error occurred while processing the image."
+        )
+
+        st.exception(
+            error
         )
 
 
+# =========================================================
+# BEFORE IMAGE IS UPLOADED
+# =========================================================
 else:
 
     st.info(
-        "👆 Please upload an image to start object detection."
+        "👆 Upload an image to start object detection."
     )
